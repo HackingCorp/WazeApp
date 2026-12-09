@@ -60,16 +60,24 @@ export class LLMRouterService implements OnModuleInit {
     const startTime = Date.now();
     const availableProviders = Array.from(this.providerInstances.values());
 
+    // A provider that just failed must not be handed back as its own
+    // fallback. It used to be: on 2026-12-08 DeepSeek answered 402
+    // "Insufficient Balance" and the fallback selected DeepSeek again, so
+    // every AI reply on the platform failed for 42 hours while Ollama sat
+    // there initialized and unused.
+    const triedProviders = new Set<string>();
+
     // Try each provider in order of priority
     for (let i = 0; i < availableProviders.length; i++) {
       try {
         const provider = i === 0 
           ? await this.selectProvider(request)
-          : await this.selectFallbackProvider(request);
+          : await this.selectFallbackProvider(request, triedProviders);
         
         if (!provider) {
-          continue;
+          break;
         }
+        triedProviders.add(provider.getName());
 
         // Skip rate limit check for fallback attempts
         if (i === 0) {
@@ -410,31 +418,44 @@ export class LLMRouterService implements OnModuleInit {
     return sortedProviders[0];
   }
 
+  /**
+   * Pick a provider other than those already attempted for this request.
+   *
+   * Two bugs lived here. The ordering list holds registry keys
+   * ("deepseek-primary"), but it was compared against getName(), which
+   * returns a display label such as "DeepSeek (deepseek-v4-flash)" — so the
+   * sort never did anything. And the loop returned on its first iteration,
+   * which handed back the provider that had just failed.
+   */
   private async selectFallbackProvider(
     request: RouterRequest,
+    triedProviders: Set<string> = new Set(),
   ): Promise<BaseLLMProvider | null> {
-    const availableProviders = Array.from(this.providerInstances.values());
+    // The primary comes last: it is the one that has normally just failed.
+    const fallbackOrder = [
+      "ollama-fallback",
+      "mistral-secondary-fallback",
+      "deepseek-primary",
+    ];
 
-    // Sort by fallback priority: DeepSeek > Ollama > Mistral > others
-    const fallbackOrder = ["deepseek-primary", "ollama-fallback", "mistral-secondary-fallback"];
-    
-    const sortedProviders = availableProviders.sort((a, b) => {
-      const priorityA = fallbackOrder.indexOf(a.getName());
-      const priorityB = fallbackOrder.indexOf(b.getName());
-      
-      const adjustedPriorityA = priorityA === -1 ? 999 : priorityA;
-      const adjustedPriorityB = priorityB === -1 ? 999 : priorityB;
-      
-      return adjustedPriorityA - adjustedPriorityB;
-    });
+    const candidates = Array.from(this.providerInstances.entries())
+      .filter(([key, provider]) => !triedProviders.has(provider.getName()) && !triedProviders.has(key))
+      .sort(([keyA], [keyB]) => {
+        const priorityA = fallbackOrder.indexOf(keyA);
+        const priorityB = fallbackOrder.indexOf(keyB);
+        return (priorityA === -1 ? 999 : priorityA) - (priorityB === -1 ? 999 : priorityB);
+      });
 
-    // Return first available provider (skip health check to avoid delays)
-    for (const provider of sortedProviders) {
-      this.logger.log(`Trying fallback provider: ${provider.getName()}`);
-      return provider;
+    if (candidates.length === 0) {
+      this.logger.warn(
+        `No fallback provider left (already tried: ${Array.from(triedProviders).join(", ") || "none"})`,
+      );
+      return null;
     }
 
-    return sortedProviders[0] || null;
+    const [key, provider] = candidates[0];
+    this.logger.log(`Trying fallback provider: ${key} (${provider.getName()})`);
+    return provider;
   }
 
   private async checkRateLimit(

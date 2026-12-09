@@ -1144,7 +1144,15 @@ export class WhatsAppAIResponderService {
         this.logger.warn(`Voice reply failed for ${to}, falling back to text: ${error.message}`);
       }
     }
-    return this.baileysService.sendMessage(session.id, { to, message: text, type: "text" });
+    // Interactive: a client is waiting. During the post-reconnection warm-up
+    // this used to be refused outright and the reply was saved as FAILED and
+    // never sent. Waiting for the pacing slot keeps the cadence without
+    // costing the client an answer.
+    return this.baileysService.sendMessage(
+      session.id,
+      { to, message: text, type: "text" },
+      { awaitPacing: true },
+    );
   }
 
   private async notifyOwnerQuotaReached(session: {

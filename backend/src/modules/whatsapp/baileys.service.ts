@@ -1867,6 +1867,25 @@ export class BaileysService implements OnModuleDestroy, OnModuleInit {
   }
 
   /**
+   * Digits of a phone number, with the international access prefix removed.
+   *
+   * Callers send numbers in whatever shape their own database holds. One
+   * sent "+0022390872773" — a `+` and the `00` international prefix at once.
+   * Stripping only non-digits left "0022390872773", a number that cannot
+   * exist: WhatsApp accepted the message and never acknowledged it, so the
+   * send sat for two minutes, blew the queue's timeout and was sent again.
+   * A leading `00` is always the international prefix; a subscriber number
+   * never starts with it.
+   */
+  private static normalisePhoneDigits(raw: string): string {
+    const digits = (raw || "").replace(/\D/g, "");
+    if (digits.startsWith("00") && digits.length > 9) {
+      return digits.slice(2);
+    }
+    return digits;
+  }
+
+  /**
    * Take the warm-up pacing slot, optionally waiting for it.
    *
    * The slot is an atomic Redis key with a TTL of one gap, so concurrent
@@ -1986,14 +2005,16 @@ export class BaileysService implements OnModuleDestroy, OnModuleInit {
       let jid = messageDto.to;
       if (!messageDto.to.includes("@")) {
         // Digits-only version of the requested number (strip +, spaces, etc.)
-        const requestedDigits = messageDto.to.replace(/\D/g, "");
+        const requestedDigits = BaileysService.normalisePhoneDigits(messageDto.to);
         // Safe fallback JID built directly from the requested number
         const fallbackJid = `${requestedDigits}@s.whatsapp.net`;
 
-        // Validate number and get correct JID format
+        // Validate number and get correct JID format. The normalised digits
+        // go to onWhatsApp too: "+0022390872773" returned nothing, so the
+        // send fell back to a JID WhatsApp cannot route.
         this.logger.log(`🔍 Validating phone number: ${messageDto.to}`);
         try {
-          const results = await sock.onWhatsApp(messageDto.to);
+          const results = await sock.onWhatsApp(requestedDigits);
           this.logger.log(`🔍 onWhatsApp result: ${JSON.stringify(results)}`);
 
           if (results && results.length > 0 && results[0]?.exists && results[0]?.jid) {

@@ -4,6 +4,7 @@ import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { Send, Phone, Video, MoreVertical, Paperclip, Smile, Mic, Search, Archive, Settings, MessageCircle, Check, CheckCheck, Menu, ArrowLeft, AlertCircle, UserCheck, Bot } from 'lucide-react';
 import { formatDistanceToNow, format, isToday, isYesterday } from 'date-fns';
 import clsx from 'clsx';
+import { isEnterKey } from '@/lib/keyboard';
 
 interface Message {
   id: string;
@@ -515,7 +516,7 @@ export function ConversationInterface({
   };
 
   const handleKeyPress = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (isEnterKey(e) && !e.shiftKey) {
       e.preventDefault();
       handleSendMessage();
     }

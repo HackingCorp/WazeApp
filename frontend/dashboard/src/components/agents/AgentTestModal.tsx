@@ -7,6 +7,7 @@ import { format } from 'date-fns';
 import clsx from 'clsx';
 import { api } from '@/lib/api';
 import { formatWhatsAppText } from '@/lib/format-whatsapp';
+import { isEnterKey } from '@/lib/keyboard';
 
 interface AgentTestModalProps {
   isOpen: boolean;
@@ -199,7 +200,7 @@ export function AgentTestModal({
   }, [messages]);
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (isEnterKey(e) && !e.shiftKey) {
       e.preventDefault();
       handleSend();
     }

@@ -41,6 +41,7 @@ import { api } from '@/lib/api';
 import { analytics } from '@/lib/analytics';
 import { useSocket } from '@/providers/SocketProvider';
 import { useI18n } from '@/providers/I18nProvider';
+import { isEnterKey } from '@/lib/keyboard';
 
 type TabType = 'contacts' | 'templates' | 'campaigns';
 
@@ -2006,7 +2007,7 @@ export default function BroadcastPage() {
                         value={importTagInput}
                         onChange={(e) => setImportTagInput(e.target.value)}
                         onKeyDown={(e) => {
-                          if (e.key === 'Enter' && importTagInput.trim()) {
+                          if (isEnterKey(e) && importTagInput.trim()) {
                             setImportTags([...importTags, importTagInput.trim()]);
                             setImportTagInput('');
                           }
@@ -2198,7 +2199,7 @@ export default function BroadcastPage() {
                     value={addContactTagInput}
                     onChange={(e) => setAddContactTagInput(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter' && addContactTagInput.trim()) {
+                      if (isEnterKey(e) && addContactTagInput.trim()) {
                         setNewContact({
                           ...newContact,
                           tags: [...newContact.tags, addContactTagInput.trim()],
@@ -2867,7 +2868,7 @@ export default function BroadcastPage() {
                           value={campaignFilterTagInput}
                           onChange={(e) => setCampaignFilterTagInput(e.target.value)}
                           onKeyDown={(e) => {
-                            if (e.key === 'Enter' && campaignFilterTagInput.trim()) {
+                            if (isEnterKey(e) && campaignFilterTagInput.trim()) {
                               setNewCampaign({
                                 ...newCampaign,
                                 contactFilter: {
@@ -3400,7 +3401,7 @@ export default function BroadcastPage() {
                     value={editContactTagInput}
                     onChange={(e) => setEditContactTagInput(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter' && editContactTagInput.trim()) {
+                      if (isEnterKey(e) && editContactTagInput.trim()) {
                         e.preventDefault();
                         setEditContactData({ ...editContactData, tags: [...editContactData.tags, editContactTagInput.trim()] });
                         setEditContactTagInput('');
@@ -3465,7 +3466,7 @@ export default function BroadcastPage() {
                   value={bulkTagInput}
                   onChange={(e) => setBulkTagInput(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter' && bulkTagInput.trim()) {
+                    if (isEnterKey(e) && bulkTagInput.trim()) {
                       e.preventDefault();
                       setBulkTags([...bulkTags, bulkTagInput.trim()]);
                       setBulkTagInput('');

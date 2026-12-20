@@ -9,6 +9,7 @@ import { api } from '@/lib/api';
 import { useAuth } from '@/providers/AuthProvider';
 import { useI18n } from '@/providers/I18nProvider';
 import { formatWhatsAppText } from '@/lib/format-whatsapp';
+import { isEnterKey } from '@/lib/keyboard';
 
 interface ChatMessage {
   id: string;
@@ -136,7 +137,7 @@ export function SupportChatWidget() {
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (isEnterKey(e) && !e.shiftKey) {
       e.preventDefault();
       handleSend();
     }
@@ -161,7 +162,7 @@ export function SupportChatWidget() {
   };
 
   const handleWaKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (isEnterKey(e) && !e.shiftKey) {
       e.preventDefault();
       handleWhatsAppRedirect();
     }

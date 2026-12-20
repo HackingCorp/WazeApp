@@ -2098,10 +2098,24 @@ export class BaileysService implements OnModuleDestroy, OnModuleInit {
       this.logger.log(`📨 Sending message to ${jid}: ${JSON.stringify(message).substring(0, 200)}...`);
 
       // Type before sending so the cadence looks human rather than scripted.
+      const pacingStartedAt = Date.now();
       await this.outboundGuard.humanPacing(sock, jid, messageDto.message);
+      const pacingMs = Date.now() - pacingStartedAt;
 
       // Send message
+      const relayStartedAt = Date.now();
       const sentMessage = await sock.sendMessage(jid, message);
+      const relayMs = Date.now() - relayStartedAt;
+
+      // Which of the two phases is slow decides what to fix: pacing means the
+      // presence round-trips, relay means WhatsApp is not acknowledging. A
+      // send past this threshold is what used to blow the queue's timeout and
+      // get the message queued again.
+      if (pacingMs + relayMs > 5000) {
+        this.logger.warn(
+          `⏱️ Slow send on ${sessionId} to ${jid}: pacing=${pacingMs}ms relay=${relayMs}ms`,
+        );
+      }
 
       // Log full response for debugging
       this.logger.log(`✅ Message sent successfully!`);

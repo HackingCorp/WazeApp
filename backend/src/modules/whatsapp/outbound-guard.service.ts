@@ -307,14 +307,34 @@ export class OutboundGuardService {
     const jitter = base * (0.75 + Math.random() * 0.5);
     const delay = Math.round(Math.min(maxMs, Math.max(minMs, jitter)));
 
-    try {
-      await sock.presenceSubscribe?.(jid);
-      await sock.sendPresenceUpdate?.("composing", jid);
-      await new Promise((r) => setTimeout(r, delay));
-      await sock.sendPresenceUpdate?.("paused", jid);
-    } catch (error) {
-      // Presence is cosmetic — never let it block the actual send.
-      this.logger.debug?.(`Presence pacing skipped for ${jid}: ${error.message}`);
-    }
+    // Presence is cosmetic — never let it block the actual send. The catch
+    // covered a rejection but not a hang: on a congested socket these calls
+    // can stay pending indefinitely, and the send behind them inherits the
+    // wait. Each presence call gets its own ceiling.
+    const presenceCapMs = Number(
+      this.configService.get("WHATSAPP_PRESENCE_TIMEOUT_MS", 3000),
+    );
+    const capped = async (label: string, run: () => Promise<any> | undefined) => {
+      try {
+        const task = run();
+        if (!task) return;
+        await Promise.race([
+          task,
+          new Promise((_, reject) =>
+            setTimeout(
+              () => reject(new Error(`${label} exceeded ${presenceCapMs}ms`)),
+              presenceCapMs,
+            ),
+          ),
+        ]);
+      } catch (error) {
+        this.logger.debug?.(`Presence pacing skipped for ${jid}: ${error.message}`);
+      }
+    };
+
+    await capped("presenceSubscribe", () => sock.presenceSubscribe?.(jid));
+    await capped("composing", () => sock.sendPresenceUpdate?.("composing", jid));
+    await new Promise((r) => setTimeout(r, delay));
+    await capped("paused", () => sock.sendPresenceUpdate?.("paused", jid));
   }
 }

@@ -28,10 +28,15 @@ const MAX_MESSAGE_AGE_MS = 24 * 60 * 60 * 1000;
 const MAX_DEFERRALS = Math.ceil(MAX_MESSAGE_AGE_MS / DEFER_INTERVAL_MS) + 10;
 
 /**
- * Timeout for sendMessage calls (30 seconds).
- * Prevents jobs from hanging indefinitely if Baileys stalls.
+ * Timeout for sendMessage calls.
+ *
+ * Raised from 30s: a send that goes through number validation, LID
+ * resolution and a degraded socket regularly took longer than that while
+ * still being delivered, which turned every slow send into a duplicate.
+ * The delivery guard below is what makes the duplicate impossible; this
+ * only makes the case rarer.
  */
-const SEND_TIMEOUT_MS = 30_000;
+const SEND_TIMEOUT_MS = 60_000;
 
 /**
  * Error patterns for classification.
@@ -100,6 +105,38 @@ export class PendingMessageProcessor {
   private async markMessageSent(to: string, message: string, type: string): Promise<void> {
     const hash = this.hashMessage(to, message, type);
     await this.redis.set(`dedup:pending:${hash}`, '1', 'EX', this.DEDUP_TTL_SECONDS);
+  }
+
+  /**
+   * A send whose promise settles after the timeout has still reached
+   * WhatsApp. Recording that fact per message — not per content hash, whose
+   * window is short — is what stops the same notification from being sent
+   * again at every deferral.
+   */
+  private deliveredKey(messageId: string): string {
+    return `pending:delivered:${messageId}`;
+  }
+
+  private async markDelivered(messageId: string): Promise<void> {
+    try {
+      await this.redis.set(
+        this.deliveredKey(messageId),
+        '1',
+        'EX',
+        Math.ceil(MAX_MESSAGE_AGE_MS / 1000),
+      );
+    } catch (error) {
+      this.logger.warn(`Could not record delivery of ${messageId}: ${error.message}`);
+    }
+  }
+
+  private async wasDelivered(messageId: string): Promise<boolean> {
+    try {
+      return (await this.redis.exists(this.deliveredKey(messageId))) === 1;
+    } catch (error) {
+      this.logger.warn(`Could not read delivery state of ${messageId}: ${error.message}`);
+      return false;
+    }
   }
 
   /**
@@ -183,9 +220,24 @@ export class PendingMessageProcessor {
   private async sendWithTimeout(
     sessionId: string,
     params: { to: string; message: string; type: string; mediaUrl?: string; caption?: string },
+    messageId: string,
   ): Promise<any> {
+    const send = this.baileysService.sendMessage(sessionId, params);
+
+    // Promise.race abandons the loser, it does not cancel it: the send keeps
+    // running and WhatsApp usually delivers it. Nothing recorded that, so
+    // the deferral re-sent the very same notification every two minutes for
+    // up to 24 hours. Record the late success here.
+    void send.then(
+      () => {
+        void this.markDelivered(messageId);
+        void this.markMessageSent(params.to, params.message, params.type);
+      },
+      () => undefined,
+    );
+
     return Promise.race([
-      this.baileysService.sendMessage(sessionId, params),
+      send,
       new Promise((_, reject) =>
         setTimeout(() => reject(new Error(`sendMessage timed out after ${SEND_TIMEOUT_MS}ms`)), SEND_TIMEOUT_MS),
       ),
@@ -201,6 +253,21 @@ export class PendingMessageProcessor {
     );
 
     try {
+      // Already handed to WhatsApp by an earlier attempt whose promise
+      // settled after the timeout.
+      if (await this.wasDelivered(id)) {
+        this.logger.warn(
+          `Message ${id} already reached WhatsApp on an earlier attempt ` +
+          `(its send completed after the ${SEND_TIMEOUT_MS}ms timeout) - not sending it again`,
+        );
+        return {
+          success: true,
+          skipped: true,
+          reason: 'already_delivered',
+          pendingMessageId: id,
+        };
+      }
+
       // Check for duplicate message (Redis-based, survives process restarts)
       if (await this.isDuplicateMessage(to, message, type)) {
         this.logger.warn(
@@ -243,13 +310,17 @@ export class PendingMessageProcessor {
       }
 
       // Send the message with timeout protection
-      const result = await this.sendWithTimeout(sessionId, {
-        to,
-        message,
-        type: type,
-        mediaUrl,
-        caption,
-      });
+      const result = await this.sendWithTimeout(
+        sessionId,
+        {
+          to,
+          message,
+          type: type,
+          mediaUrl,
+          caption,
+        },
+        id,
+      );
 
       this.logger.log(
         `Successfully sent pending message ${id} to ${to} (messageId: ${result.messageId})`,
